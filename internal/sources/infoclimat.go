@@ -161,7 +161,15 @@ func fetchInfoclimatLot(stations []ICStation, start, end, token string) ([]Row, 
 	}
 	defer rep.Body.Close()
 	if rep.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d sur l'API Infoclimat", rep.StatusCode)
+		corps, _ := io.ReadAll(io.LimitReader(rep.Body, 500))
+		msg := fmt.Sprintf("HTTP %d sur l'API Infoclimat", rep.StatusCode)
+		if len(corps) > 0 {
+			msg += " — " + strings.TrimSpace(string(corps))
+		}
+		if strings.Contains(string(corps), "Wrong IP address") {
+			msg += " (autorisez l'adresse IP publique de cette machine sur votre clé API : infoclimat.fr → compte → API OpenData)"
+		}
+		return nil, fmt.Errorf("%s", msg)
 	}
 	var raw map[string]any
 	if err := json.NewDecoder(rep.Body).Decode(&raw); err != nil {
