@@ -32,10 +32,14 @@ go build -o detecteur-orages .
 ./detecteur-orages recherche --zone dept:06 --debut 2025-08-28 --fin 2025-08-28 --detail
 
 # Densifier avec le réseau Infoclimat (clé API requise)
+# Les stations sont sélectionnées automatiquement dans la zone demandée
 export INFOCLIMAT_TOKEN="votre-clé"
+./detecteur-orages recherche --zone dept:30,34 --debut 2025-08-28 --fin 2025-08-28 --infoclimat
+
+# Ou forcer une liste de stations (ID, ou ID:lat:lon)
 ./detecteur-orages recherche --zone point:43.65,7.21 --rayon 80 \
     --debut 2025-08-28 --fin 2025-08-28 --infoclimat \
-    --ic-stations "07599:43.72:7.26,000NX"
+    --ic-stations "00002,00003"
 
 # Détection temps réel (dernières 12 h + vigilance en cours)
 ./detecteur-orages temps-reel
@@ -66,9 +70,13 @@ SYNOP (~65 stations) avec les stations de particuliers. Prérequis :
 
 1. une clé API générée sur votre compte Infoclimat, avec **l'adresse IP de votre machine
    autorisée** (leur API verrouille chaque clé par IP) ;
-2. la variable d'environnement `INFOCLIMAT_TOKEN` ;
-3. les identifiants de stations via `--ic-stations`, avec coordonnées optionnelles
-   pour le filtrage géographique : `--ic-stations "07599:43.72:7.26,000NX:43.65:7.21"`.
+2. la variable d'environnement `INFOCLIMAT_TOKEN`.
+
+**Sélection des stations** : par défaut, l'annuaire officiel (~1 275 stations, avec
+département et coordonnées) est récupéré automatiquement et seules les stations
+**actives situées dans la zone** sont interrogées — `--zone dept:30,34 --infoclimat`
+suffit, aucune liste à fournir. Pour cibler explicitement des stations,
+utilisez `--ic-stations "ID,ID:lat:lon"`. Les requêtes partent par lots de 10 stations.
 
 Les observations Infoclimat alimentent les signaux **indirects** (pluie, rafales) ;
 elles n'emportent pas les codes `ww` orageux du réseau SYNOP. Horodatages convertis

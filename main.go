@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -70,35 +71,71 @@ func cmdRecherche(args []string) int {
 	fmt.Printf("%d observations chargées.\n", len(rows))
 
 	if *infoclimat {
-		lignesIC := strings.Split(strings.ReplaceAll(*icStations, " ", ""), ",")
-		var stationsIC []string
-		coordsIC := map[string][2]string{}
-		for _, l := range lignesIC {
-			if l == "" {
-				continue
-			}
-			parties := strings.Split(l, ":")
-			if parties[0] == "" {
-				continue
-			}
-			stationsIC = append(stationsIC, parties[0])
-			if len(parties) >= 3 {
-				coordsIC[parties[0]] = [2]string{parties[1], parties[2]}
+		token := os.Getenv("INFOCLIMAT_TOKEN")
+		var stationsIC []sources.ICStation
+
+		specifiees := strings.Split(strings.ReplaceAll(*icStations, " ", ""), ",")
+		if *icStations != "" {
+			for _, l := range specifiees {
+				if l == "" {
+					continue
+				}
+				parties := strings.Split(l, ":")
+				st := sources.ICStation{ID: parties[0]}
+				if len(parties) >= 3 {
+					st.Lat, _ = strconv.ParseFloat(parties[1], 64)
+					st.Lon, _ = strconv.ParseFloat(parties[2], 64)
+					st.LastReport = "0001-01-01 00:00:00"
+				}
+				stationsIC = append(stationsIC, st)
 			}
 		}
-		token := os.Getenv("INFOCLIMAT_TOKEN")
-		lignes, err := sources.FetchInfoclimat(stationsIC, d0.UTC().Format("2006-01-02"), d1.UTC().Format("2006-01-02"), token)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "Avertissement : Infoclimat indisponible :", err)
-		} else {
-			for _, r := range lignes {
-				id := strings.TrimPrefix(r["geo_id_wmo"], "ic_")
-				if c, ok := coordsIC[id]; ok {
-					r["lat"], r["lon"] = c[0], c[1]
+
+		annuaire, errAnnuaire := sources.FetchInfoclimatStations()
+		if errAnnuaire == nil {
+			parID := map[string]sources.ICStation{}
+			for _, s := range annuaire {
+				parID[s.ID] = s
+			}
+			for i := range stationsIC {
+				if ref, ok := parID[stationsIC[i].ID]; ok {
+					if stationsIC[i].Lat == 0 && stationsIC[i].Lon == 0 {
+						stationsIC[i].Lat, stationsIC[i].Lon = ref.Lat, ref.Lon
+					}
+					stationsIC[i].Libelle = ref.Libelle
 				}
 			}
-			rows = append(rows, lignes...)
-			fmt.Printf("%d observations Infoclimat ajoutées (%d station(s)).\n", len(lignes), len(stationsIC))
+			if *icStations == "" {
+				stationsIC = sources.SelectionnerStations(annuaire, z.Contient)
+				if len(stationsIC) == 0 {
+					fmt.Println("Aucune station Infoclimat active dans la zone.")
+				}
+			}
+		} else if *icStations == "" {
+			fmt.Fprintln(os.Stderr, "Avertissement : annuaire Infoclimat indisponible, --ic-stations requis :", errAnnuaire)
+		}
+
+		if len(stationsIC) > 0 {
+			noms := make([]string, 0, len(stationsIC))
+			for _, s := range stationsIC {
+				nom := s.Libelle
+				if nom == "" {
+					nom = s.ID
+				}
+				noms = append(noms, nom)
+			}
+			if len(noms) > 5 {
+				noms = append(noms[:5], fmt.Sprintf("… (%d stations)", len(stationsIC)))
+			}
+			fmt.Printf("Stations Infoclimat sélectionnées (%d) : %s\n", len(stationsIC), strings.Join(noms, ", "))
+
+			lignes, err := sources.FetchInfoclimat(stationsIC, d0.UTC().Format("2006-01-02"), d1.UTC().Format("2006-01-02"), token)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Avertissement : Infoclimat indisponible :", err)
+			} else {
+				rows = append(rows, lignes...)
+				fmt.Printf("%d observations Infoclimat ajoutées.\n", len(lignes))
+			}
 		}
 	}
 

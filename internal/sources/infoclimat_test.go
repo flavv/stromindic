@@ -2,6 +2,7 @@ package sources
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -106,10 +107,43 @@ func TestParseInfoclimatFiltrePeriode(t *testing.T) {
 }
 
 func TestFetchInfoclimatSansToken(t *testing.T) {
-	if _, err := FetchInfoclimat([]string{"000NX"}, "2025-08-28", "2025-08-28", ""); err == nil {
+	if _, err := FetchInfoclimat([]ICStation{{ID: "000NX"}}, "2025-08-28", "2025-08-28", ""); err == nil {
 		t.Fatal("une erreur est attendue sans token")
 	}
 	if _, err := FetchInfoclimat(nil, "2025-08-28", "2025-08-28", "x"); err == nil {
 		t.Fatal("une erreur est attendue sans station")
+	}
+}
+
+const fixtureAnnuaire = `[
+  {"id":"00002","libelle":"Le Vigan","departement":"30","latitude":43.98956,"longitude":3.60158,"altitude":245,"last_report":"2026-01-25 13:50:00","genre":"static"},
+  {"id":"VENTOUX","libelle":"Mont-Ventoux (sommet)","departement":"84","latitude":44.174607,"longitude":5.278959,"altitude":1910,"last_report":"0000-00-00 00:00:00","genre":"synop"},
+  {"id":"00003","libelle":"Besse sur Issole","departement":"83","latitude":43.34,"longitude":6.17,"altitude":275,"last_report":"2026-01-24 10:00:00","genre":"static"}
+]`
+
+func TestParseInfoclimatStations(t *testing.T) {
+	liste, err := ParseInfoclimatStations(strings.NewReader(fixtureAnnuaire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(liste) != 3 {
+		t.Fatalf("3 stations attendues, got %d", len(liste))
+	}
+	if liste[0].ID != "00002" || liste[0].Departement != "30" || liste[0].Lat != 43.98956 {
+		t.Fatalf("champs inattendus : %+v", liste[0])
+	}
+}
+
+func TestSelectionnerStationsParZone(t *testing.T) {
+	liste, err := ParseInfoclimatStations(strings.NewReader(fixtureAnnuaire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone := NewZoneTest()
+	selection := SelectionnerStations(liste, zone.Contient)
+	// VENTOUX est inactive (last_report 0000-00-00) et doit être écartée ;
+	// Le Vigan (43.99, 3.60) est dans la bbox test, Besse (43.34, 6.17) dehors.
+	if len(selection) != 1 || selection[0].ID != "00002" {
+		t.Fatalf("station 00002 seule attendue, got %+v", selection)
 	}
 }

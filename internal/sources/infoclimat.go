@@ -3,6 +3,7 @@ package sources
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -27,22 +28,110 @@ var parisLocation = func() *time.Location {
 	return loc
 }()
 
+// ICStation est une station du réseau opendata Infoclimat.
+type ICStation struct {
+	ID          string
+	Libelle     string
+	Departement string
+	Genre       string
+	LastReport  string
+	Lat, Lon    float64
+}
+
+// FetchInfoclimatStations récupère l'annuaire des stations opendata
+// (id, libellé, département, coordonnées, activité). Cache 7 jours.
+func FetchInfoclimatStations() ([]ICStation, error) {
+	req, err := http.NewRequest(http.MethodGet, "https://www.infoclimat.fr/opendata/stations_xhr.php", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+	req.Header.Set("Accept", "application/json, text/html")
+	rep, err := icClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer rep.Body.Close()
+	if rep.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d sur l'annuaire des stations Infoclimat", rep.StatusCode)
+	}
+	return ParseInfoclimatStations(rep.Body)
+}
+
+// ParseInfoclimatStations lit le JSON de l'annuaire (tableau de stations).
+func ParseInfoclimatStations(r io.Reader) ([]ICStation, error) {
+	var brut []struct {
+		ID          string  `json:"id"`
+		Libelle     string  `json:"libelle"`
+		Departement string  `json:"departement"`
+		Latitude    float64 `json:"latitude"`
+		Longitude   float64 `json:"longitude"`
+		Altitude    float64 `json:"altitude"`
+		Genre       string  `json:"genre"`
+		LastReport  string  `json:"last_report"`
+	}
+	if err := json.NewDecoder(r).Decode(&brut); err != nil {
+		return nil, err
+	}
+	liste := make([]ICStation, 0, len(brut))
+	for _, s := range brut {
+		liste = append(liste, ICStation{
+			ID: s.ID, Libelle: s.Libelle, Departement: s.Departement,
+			Genre: s.Genre, LastReport: s.LastReport,
+			Lat: s.Latitude, Lon: s.Longitude,
+		})
+	}
+	return liste, nil
+}
+
+// SelectionnerStations garde les stations actives situées dans la zone.
+func SelectionnerStations(liste []ICStation, contient func(lat, lon float64) bool) []ICStation {
+	var out []ICStation
+	for _, s := range liste {
+		if s.LastReport == "" || s.LastReport == "0000-00-00 00:00:00" {
+			continue
+		}
+		if contient(s.Lat, s.Lon) {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].ID < out[b].ID })
+	return out
+}
+
 // FetchInfoclimat interroge l'API opendata v2 (token requis, IP autorisée côté
 // Infoclimat) et retourne les observations au format Row compatible détecteur.
 // Token : clé personnelle Infoclimat ; timestamp renvoyés en heure de Paris.
-func FetchInfoclimat(stations []string, start, end, token string) ([]Row, error) {
+func FetchInfoclimat(stations []ICStation, start, end, token string) ([]Row, error) {
 	if token == "" {
 		return nil, fmt.Errorf("token Infoclimat manquant (variable d'environnement INFOCLIMAT_TOKEN)")
 	}
 	if len(stations) == 0 {
 		return nil, fmt.Errorf("aucune station Infoclimat demandée")
 	}
+	var rows []Row
+	const lot = 10
+	for debutLot := 0; debutLot < len(stations); debutLot += lot {
+		finLot := debutLot + lot
+		if finLot > len(stations) {
+			finLot = len(stations)
+		}
+		partiel, err := fetchInfoclimatLot(stations[debutLot:finLot], start, end, token)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, partiel...)
+	}
+	return rows, nil
+}
+
+func fetchInfoclimatLot(stations []ICStation, start, end, token string) ([]Row, error) {
 	q := url.Values{}
 	q.Set("version", "2")
 	q.Set("method", "get")
 	q.Set("format", "json")
 	for _, s := range stations {
-		q.Add("stations[]", s)
+		q.Add("stations[]", s.ID)
 	}
 	q.Set("start", start)
 	q.Set("end", end)
@@ -69,10 +158,23 @@ func FetchInfoclimat(stations []string, start, end, token string) ([]Row, error)
 	if err != nil {
 		return nil, err
 	}
+	refs := make(map[string]ICStation, len(stations))
+	for _, s := range stations {
+		refs[s.ID] = s
+	}
 	for _, r := range rows {
 		if _, ok := r["geo_id_wmo"]; !ok {
 			r["geo_id_wmo"] = "ic"
 		}
+		ref, ok := refs[strings.TrimPrefix(r["geo_id_wmo"], "ic_")]
+		if !ok {
+			continue
+		}
+		if r["name"] == "" {
+			r["name"] = ref.Libelle
+		}
+		r["lat"] = fmtFlottant(ref.Lat)
+		r["lon"] = fmtFlottant(ref.Lon)
 	}
 	return rows, nil
 }
