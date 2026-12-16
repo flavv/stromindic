@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -138,31 +139,48 @@ func normaliserPeriodeUTC(start, end string) (string, string) {
 	return start, end
 }
 
-func fetchInfoclimatLot(stations []ICStation, start, end, token string) ([]Row, error) {
-	q := url.Values{}
-	q.Set("version", "2")
-	q.Set("method", "get")
-	q.Set("format", "json")
-	for _, s := range stations {
-		q.Add("stations[]", s.ID)
+// tronquerDate garde la partie date (« 2025-08-28 ») d'une borne RFC3339.
+func tronquerDate(borne string) string {
+	if len(borne) >= 10 {
+		return borne[:10]
 	}
-	q.Set("start", start)
-	q.Set("end", end)
-	q.Set("token", token)
+	return borne
+}
 
-	req, err := http.NewRequest(http.MethodGet, InfoclimatURL+"?"+q.Encode(), nil)
+func fetchInfoclimatLot(stations []ICStation, start, end, token string) ([]Row, error) {
+	startURL, endURL := tronquerDate(start), tronquerDate(end)
+	var b strings.Builder
+	b.WriteString(InfoclimatURL)
+	b.WriteString("?version=2&method=get&format=json")
+	for _, s := range stations {
+		b.WriteString("&stations[]=")
+		b.WriteString(url.QueryEscape(s.ID))
+	}
+	b.WriteString("&start=")
+	b.WriteString(url.QueryEscape(startURL))
+	b.WriteString("&end=")
+	b.WriteString(url.QueryEscape(endURL))
+	b.WriteString("&token=")
+	b.WriteString(url.QueryEscape(token))
+
+	req, err := http.NewRequest(http.MethodGet, b.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+	req.Header.Set("Accept", "application/json")
 	rep, err := icClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer rep.Body.Close()
+	corps, _ := io.ReadAll(io.LimitReader(rep.Body, 2000))
+	if os.Getenv("ORAGE_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "[debug] %d stations, HTTP %d, corps : %s\n",
+			len(stations), rep.StatusCode, strings.TrimSpace(string(corps)))
+	}
 	if rep.StatusCode != http.StatusOK {
-		corps, _ := io.ReadAll(io.LimitReader(rep.Body, 500))
-		msg := fmt.Sprintf("HTTP %d sur l'API Infoclimat", rep.StatusCode)
+		msg := fmt.Sprintf("HTTP %d sur l'API Infoclimat (%d station(s) dans ce lot)", rep.StatusCode, len(stations))
 		if len(corps) > 0 {
 			msg += " — " + strings.TrimSpace(string(corps))
 		}
@@ -172,7 +190,7 @@ func fetchInfoclimatLot(stations []ICStation, start, end, token string) ([]Row, 
 		return nil, fmt.Errorf("%s", msg)
 	}
 	var raw map[string]any
-	if err := json.NewDecoder(rep.Body).Decode(&raw); err != nil {
+	if err := json.Unmarshal(corps, &raw); err != nil {
 		return nil, err
 	}
 	rows, err := ParseInfoclimat(raw, start, end)
