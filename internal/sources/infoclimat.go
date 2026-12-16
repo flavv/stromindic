@@ -111,18 +111,31 @@ func FetchInfoclimat(stations []ICStation, start, end, token string) ([]Row, err
 	}
 	var rows []Row
 	const lot = 10
+	debutUTC, finUTC := normaliserPeriodeUTC(start, end)
 	for debutLot := 0; debutLot < len(stations); debutLot += lot {
 		finLot := debutLot + lot
 		if finLot > len(stations) {
 			finLot = len(stations)
 		}
-		partiel, err := fetchInfoclimatLot(stations[debutLot:finLot], start, end, token)
+		partiel, err := fetchInfoclimatLot(stations[debutLot:finLot], debutUTC, finUTC, token)
 		if err != nil {
 			return nil, err
 		}
 		rows = append(rows, partiel...)
 	}
 	return rows, nil
+}
+
+// normaliserPeriodeUTC étend des dates seules (« 2025-08-28 ») en bornes
+// RFC3339 complètes couvrant toute la journée, en UTC.
+func normaliserPeriodeUTC(start, end string) (string, string) {
+	if len(start) == 10 {
+		start += "T00:00:00Z"
+	}
+	if len(end) == 10 {
+		end += "T23:59:59Z"
+	}
+	return start, end
 }
 
 func fetchInfoclimatLot(stations []ICStation, start, end, token string) ([]Row, error) {

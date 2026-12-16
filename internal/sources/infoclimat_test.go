@@ -106,6 +106,41 @@ func TestParseInfoclimatFiltrePeriode(t *testing.T) {
 	}
 }
 
+func TestNormaliserPeriodeUTC(t *testing.T) {
+	d, f := normaliserPeriodeUTC("2025-08-28", "2025-08-28")
+	if d != "2025-08-28T00:00:00Z" || f != "2025-08-28T23:59:59Z" {
+		t.Fatalf("bornes inattendues : %s → %s", d, f)
+	}
+	d, f = normaliserPeriodeUTC("2025-08-28T06:00:00Z", "2025-08-29T12:00:00Z")
+	if d != "2025-08-28T06:00:00Z" || f != "2025-08-29T12:00:00Z" {
+		t.Fatalf("bornes déjà complètes modifiées : %s → %s", d, f)
+	}
+}
+
+func TestParseInfoclimatBornesUTC(t *testing.T) {
+	var raw map[string]any
+	if err := jsonUnmarshal([]byte(fixtureUneStation), &raw); err != nil {
+		t.Fatal(err)
+	}
+	// fenêtre UTC couvrant la journée de Paris du 28 (22:00Z la veille → 21:59Z)
+	// : l'obs de minuit heure de Paris (27T22:00Z) doit être incluse
+	rows, err := ParseInfoclimat(raw, "2025-08-27T22:00:00Z", "2025-08-28T21:59:59Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0]["validity_time"] != "2025-08-27T22:00:00Z" {
+		t.Fatalf("1 obs attendue (27T22:00Z), got %+v", rows)
+	}
+	// fenêtre UTC stricte du 28 : aucune des deux obs du fixture (18:00Z, 22:00Z)
+	rows, err = ParseInfoclimat(raw, "2025-08-28T00:00:00Z", "2025-08-28T23:59:59Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("0 obs attendue dans la fenêtre UTC stricte du 28, got %+v", rows)
+	}
+}
+
 func TestFetchInfoclimatSansToken(t *testing.T) {
 	if _, err := FetchInfoclimat([]ICStation{{ID: "000NX"}}, "2025-08-28", "2025-08-28", ""); err == nil {
 		t.Fatal("une erreur est attendue sans token")
