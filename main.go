@@ -5,8 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"strconv"
-	"strings"
 	"time"
 
 	"detecteur-orages-go/internal/detector"
@@ -32,8 +30,6 @@ func cmdRecherche(args []string) int {
 	seuil := fs.Float64("seuil", 50, "score minimal pour un orage « probable » sans signal direct")
 	detail := fs.Bool("detail", false, "afficher chaque observation")
 	jsonOut := fs.String("json", "", "écrire le rapport JSON dans ce fichier")
-	infoclimat := fs.Bool("infoclimat", false, "ajouter les observations du réseau Infoclimat (nécessite INFOCLIMAT_TOKEN)")
-	icStations := fs.String("ic-stations", "", "stations Infoclimat : ID ou ID:lat:lon, séparés par des virgules")
 	fs.Parse(args)
 
 	if *zoneSpec == "" || *debut == "" || *fin == "" {
@@ -70,75 +66,6 @@ func cmdRecherche(args []string) int {
 	}
 	fmt.Printf("%d observations chargées.\n", len(rows))
 
-	if *infoclimat {
-		token := os.Getenv("INFOCLIMAT_TOKEN")
-		var stationsIC []sources.ICStation
-
-		specifiees := strings.Split(strings.ReplaceAll(*icStations, " ", ""), ",")
-		if *icStations != "" {
-			for _, l := range specifiees {
-				if l == "" {
-					continue
-				}
-				parties := strings.Split(l, ":")
-				st := sources.ICStation{ID: parties[0]}
-				if len(parties) >= 3 {
-					st.Lat, _ = strconv.ParseFloat(parties[1], 64)
-					st.Lon, _ = strconv.ParseFloat(parties[2], 64)
-					st.LastReport = "0001-01-01 00:00:00"
-				}
-				stationsIC = append(stationsIC, st)
-			}
-		}
-
-		annuaire, errAnnuaire := sources.FetchInfoclimatStations()
-		if errAnnuaire == nil {
-			parID := map[string]sources.ICStation{}
-			for _, s := range annuaire {
-				parID[s.ID] = s
-			}
-			for i := range stationsIC {
-				if ref, ok := parID[stationsIC[i].ID]; ok {
-					if stationsIC[i].Lat == 0 && stationsIC[i].Lon == 0 {
-						stationsIC[i].Lat, stationsIC[i].Lon = ref.Lat, ref.Lon
-					}
-					stationsIC[i].Libelle = ref.Libelle
-				}
-			}
-			if *icStations == "" {
-				stationsIC = sources.SelectionnerStations(annuaire, z.Contient)
-				if len(stationsIC) == 0 {
-					fmt.Println("Aucune station Infoclimat active dans la zone.")
-				}
-			}
-		} else if *icStations == "" {
-			fmt.Fprintln(os.Stderr, "Avertissement : annuaire Infoclimat indisponible, --ic-stations requis :", errAnnuaire)
-		}
-
-		if len(stationsIC) > 0 {
-			noms := make([]string, 0, len(stationsIC))
-			for _, s := range stationsIC {
-				nom := s.Libelle
-				if nom == "" {
-					nom = s.ID
-				}
-				noms = append(noms, nom)
-			}
-			if len(noms) > 5 {
-				noms = append(noms[:5], fmt.Sprintf("… (%d stations)", len(stationsIC)))
-			}
-			fmt.Printf("Stations Infoclimat sélectionnées (%d) : %s\n", len(stationsIC), strings.Join(noms, ", "))
-
-			lignes, err := sources.FetchInfoclimat(stationsIC, d0.UTC().Format("2006-01-02"), d1.UTC().Format("2006-01-02"), token)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "Avertissement : Infoclimat indisponible :", err)
-			} else {
-				rows = append(rows, lignes...)
-				fmt.Printf("%d observations Infoclimat ajoutées.\n", len(lignes))
-			}
-		}
-	}
-
 	evts := detector.Evenements(rows, z, d0.UTC(), d1.UTC(), *seuil)
 	resume := detector.ResumeParJour(evts)
 
@@ -161,8 +88,8 @@ func cmdRecherche(args []string) int {
 			} else if evt.Type == "probable" {
 				icone = "🟠"
 			}
-			fmt.Printf("%s %s  %-16s (%.2f, %.2f)  score=%5.1f  [%s]  %v\n",
-				icone, evt.ValidityTime, evt.Station, evt.Lat, evt.Lon, evt.Score, evt.Source, premiers(evt.Signaux, 3))
+			fmt.Printf("%s %s  %-16s (%.2f, %.2f)  score=%5.1f  %v\n",
+				icone, evt.ValidityTime, evt.Station, evt.Lat, evt.Lon, evt.Score, premiers(evt.Signaux, 3))
 		}
 	}
 

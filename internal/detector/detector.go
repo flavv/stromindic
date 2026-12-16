@@ -222,7 +222,6 @@ func Balayage(rows []sources.Row) []Alerte {
 type Evenement struct {
 	Station      string   `json:"station"`
 	IdWmo        string   `json:"id_wmo"`
-	Source       string   `json:"source"`
 	Lat          float64  `json:"lat"`
 	Lon          float64  `json:"lon"`
 	ValidityTime string   `json:"validity_time"`
@@ -260,12 +259,8 @@ func Evenements(rows []sources.Row, zone Zone, debut, fin time.Time, seuil float
 		if nom == "" {
 			nom = obs["geo_id_wmo"]
 		}
-		source := obs["source"]
-		if source == "" {
-			source = "synop"
-		}
 		evts = append(evts, Evenement{
-			Station: nom, IdWmo: obs["geo_id_wmo"], Source: source,
+			Station: nom, IdWmo: obs["geo_id_wmo"],
 			Lat: lat, Lon: lon,
 			ValidityTime: obs["validity_time"],
 			Type: typ, Score: res.Score, Signaux: res.Signaux,
