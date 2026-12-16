@@ -4,6 +4,9 @@ Portage Go de [detecteur-orages](../detecteur-orages) (Python) : détecte les or
 **dans une zone géographique pendant une période**, à partir des données ouvertes
 Météo-France (SYNOP + vigilance) publiées sur data.gouv.fr.
 
+En option, densifie la détection avec les observations du **réseau Infoclimat**
+(clé API personnelle requise, voir plus bas).
+
 Go ≥ 1.21, **aucune dépendance externe** (stdlib uniquement).
 
 ## Build
@@ -28,6 +31,12 @@ go build -o detecteur-orages .
 # Détail de chaque observation
 ./detecteur-orages recherche --zone dept:06 --debut 2025-08-28 --fin 2025-08-28 --detail
 
+# Densifier avec le réseau Infoclimat (clé API requise)
+export INFOCLIMAT_TOKEN="votre-clé"
+./detecteur-orages recherche --zone point:43.65,7.21 --rayon 80 \
+    --debut 2025-08-28 --fin 2025-08-28 --infoclimat \
+    --ic-stations "07599:43.72:7.26,000NX"
+
 # Détection temps réel (dernières 12 h + vigilance en cours)
 ./detecteur-orages temps-reel
 ```
@@ -49,6 +58,21 @@ Exemple (`dept:09,06`, 28/08/2025) :
 - **Probable** : score 0–100 — précipitations (`rr3 ≥ 15 mm`…), rafales
   (`rafper ≥ 20 m/s`…), chute de pression (`tend ≤ −2,5 hPa/3h`), atmosphère lourde
   (t ≥ 20 °C, td ≥ 16 °C), cumulonimbus (`cl`/`cm`/`ch` = 9). Seuil par défaut : 50.
+
+## Réseau Infoclimat (optionnel)
+
+L'API [opendata Infoclimat](https://www.infoclimat.fr/opendata/) (v2) complète le réseau
+SYNOP (~65 stations) avec les stations de particuliers. Prérequis :
+
+1. une clé API générée sur votre compte Infoclimat, avec **l'adresse IP de votre machine
+   autorisée** (leur API verrouille chaque clé par IP) ;
+2. la variable d'environnement `INFOCLIMAT_TOKEN` ;
+3. les identifiants de stations via `--ic-stations`, avec coordonnées optionnelles
+   pour le filtrage géographique : `--ic-stations "07599:43.72:7.26,000NX:43.65:7.21"`.
+
+Les observations Infoclimat alimentent les signaux **indirects** (pluie, rafales) ;
+elles n'emportent pas les codes `ww` orageux du réseau SYNOP. Horodatages convertis
+de l'heure de Paris vers l'UTC (DST géré via `time/tzdata` embarqué).
 
 ## Architecture
 

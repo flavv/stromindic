@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"detecteur-orages-go/internal/detector"
@@ -30,6 +31,8 @@ func cmdRecherche(args []string) int {
 	seuil := fs.Float64("seuil", 50, "score minimal pour un orage « probable » sans signal direct")
 	detail := fs.Bool("detail", false, "afficher chaque observation")
 	jsonOut := fs.String("json", "", "écrire le rapport JSON dans ce fichier")
+	infoclimat := fs.Bool("infoclimat", false, "ajouter les observations du réseau Infoclimat (nécessite INFOCLIMAT_TOKEN)")
+	icStations := fs.String("ic-stations", "", "stations Infoclimat : ID ou ID:lat:lon, séparés par des virgules")
 	fs.Parse(args)
 
 	if *zoneSpec == "" || *debut == "" || *fin == "" {
@@ -66,6 +69,39 @@ func cmdRecherche(args []string) int {
 	}
 	fmt.Printf("%d observations chargées.\n", len(rows))
 
+	if *infoclimat {
+		lignesIC := strings.Split(strings.ReplaceAll(*icStations, " ", ""), ",")
+		var stationsIC []string
+		coordsIC := map[string][2]string{}
+		for _, l := range lignesIC {
+			if l == "" {
+				continue
+			}
+			parties := strings.Split(l, ":")
+			if parties[0] == "" {
+				continue
+			}
+			stationsIC = append(stationsIC, parties[0])
+			if len(parties) >= 3 {
+				coordsIC[parties[0]] = [2]string{parties[1], parties[2]}
+			}
+		}
+		token := os.Getenv("INFOCLIMAT_TOKEN")
+		lignes, err := sources.FetchInfoclimat(stationsIC, d0.UTC().Format("2006-01-02"), d1.UTC().Format("2006-01-02"), token)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Avertissement : Infoclimat indisponible :", err)
+		} else {
+			for _, r := range lignes {
+				id := strings.TrimPrefix(r["geo_id_wmo"], "ic_")
+				if c, ok := coordsIC[id]; ok {
+					r["lat"], r["lon"] = c[0], c[1]
+				}
+			}
+			rows = append(rows, lignes...)
+			fmt.Printf("%d observations Infoclimat ajoutées (%d station(s)).\n", len(lignes), len(stationsIC))
+		}
+	}
+
 	evts := detector.Evenements(rows, z, d0.UTC(), d1.UTC(), *seuil)
 	resume := detector.ResumeParJour(evts)
 
@@ -88,8 +124,8 @@ func cmdRecherche(args []string) int {
 			} else if evt.Type == "probable" {
 				icone = "🟠"
 			}
-			fmt.Printf("%s %s  %-16s (%.2f, %.2f)  score=%5.1f  %v\n",
-				icone, evt.ValidityTime, evt.Station, evt.Lat, evt.Lon, evt.Score, premiers(evt.Signaux, 3))
+			fmt.Printf("%s %s  %-16s (%.2f, %.2f)  score=%5.1f  [%s]  %v\n",
+				icone, evt.ValidityTime, evt.Station, evt.Lat, evt.Lon, evt.Score, evt.Source, premiers(evt.Signaux, 3))
 		}
 	}
 
